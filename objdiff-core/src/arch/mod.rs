@@ -335,7 +335,11 @@ impl dyn Arch {
             if target.section != Some(resolved.section_index) {
                 continue;
             }
-            let Some(target_address) = target.address.checked_add_signed(reloc.addend) else {
+            let Some(target_address) = reloc
+                .addend
+                .checked_add(self.reloc_branch_pc_bias(reloc.flags))
+                .and_then(|offset| target.address.checked_add_signed(offset))
+            else {
                 continue;
             };
             // If the target address is within the function range, set it as a branch destination
@@ -455,6 +459,12 @@ pub trait Arch: Any + Debug + Send + Sync {
     fn reloc_name(&self, _flags: RelocationFlags) -> Option<&'static str> { None }
 
     fn data_reloc_size(&self, flags: RelocationFlags) -> usize;
+
+    /// Bias to add to `reloc.addend` to cancel out a PC-relative branch's pipeline PC offset
+    /// and recover the offset into the target symbol. On ARM, `bl`/`b` read PC as the
+    /// instruction address + 4 (Thumb) or + 8 (ARM), so the relocation addend includes -4/-8
+    /// and this method returns +4/+8.
+    fn reloc_branch_pc_bias(&self, _flags: RelocationFlags) -> i64 { 0 }
 
     fn symbol_address(&self, address: u64, _kind: SymbolKind) -> u64 { address }
 
