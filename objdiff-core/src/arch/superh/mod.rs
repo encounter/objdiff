@@ -918,4 +918,168 @@ mod test {
             assert_eq!(args, expected_args, "{expected_str}");
         }
     }
+
+    /// Every SH-4 addition, each with different register numbers in its fields, and encodings
+    /// the SH-4 doesn't have. Every register is an argument, so that a different one is a diff.
+    #[test]
+    fn test_sh4_display_instructions() {
+        let arch = ArchSuperH { endianness: object::Endianness::Little };
+        let ops: [(u16, &str); 77] = [
+            (0x0038, "ldtlb "),
+            (0x0048, "clrs "),
+            (0x0058, "sets "),
+            (0x0583, "pref @r5"),
+            (0x0693, "ocbi @r6"),
+            (0x07a3, "ocbp @r7"),
+            (0x08b3, "ocbwb @r8"),
+            (0x09c3, "movca.l r0, @r9"),
+            (0x412c, "shad r2, r1"),
+            (0x423d, "shld r3, r2"),
+            (0x413e, "ldc r1, ssr"),
+            (0x424e, "ldc r2, spc"),
+            (0x433a, "ldc r3, sgr"),
+            (0x44fa, "ldc r4, dbr"),
+            (0x45ce, "ldc r5, r4_bank"),
+            (0x4637, "ldc.l @r6+, ssr"),
+            (0x4747, "ldc.l @r7+, spc"),
+            (0x4836, "ldc.l @r8+, sgr"),
+            (0x49f6, "ldc.l @r9+, dbr"),
+            (0x4ad7, "ldc.l @r10+, r5_bank"),
+            (0x0b32, "stc ssr, r11"),
+            (0x0c42, "stc spc, r12"),
+            (0x0d3a, "stc sgr, r13"),
+            (0x0efa, "stc dbr, r14"),
+            (0x0fe2, "stc r6_bank, r15"),
+            (0x4133, "stc.l ssr, @-r1"),
+            (0x4243, "stc.l spc, @-r2"),
+            (0x4332, "stc.l sgr, @-r3"),
+            (0x44f2, "stc.l dbr, @-r4"),
+            (0x45f3, "stc.l r7_bank, @-r5"),
+            (0x466a, "lds r6, fpscr"),
+            (0x475a, "lds r7, fpul"),
+            (0x4866, "lds.l @r8+, fpscr"),
+            (0x4956, "lds.l @r9+, fpul"),
+            (0x0a6a, "sts fpscr, r10"),
+            (0x0b5a, "sts fpul, r11"),
+            (0x4c62, "sts.l fpscr, @-r12"),
+            (0x4d52, "sts.l fpul, @-r13"),
+            (0xf120, "fadd fr2, fr1"),
+            (0xf231, "fsub fr3, fr2"),
+            (0xf342, "fmul fr4, fr3"),
+            (0xf453, "fdiv fr5, fr4"),
+            (0xf564, "fcmp/eq fr6, fr5"),
+            (0xf675, "fcmp/gt fr7, fr6"),
+            (0xf786, "fmov @(r0, r8), fr7"),
+            (0xf897, "fmov fr9, @(r0, r8)"),
+            (0xf9a8, "fmov @r10, fr9"),
+            (0xfab9, "fmov @r11+, fr10"),
+            (0xfbca, "fmov fr12, @r11"),
+            (0xfcdb, "fmov fr13, @-r12"),
+            (0xfdec, "fmov fr14, fr13"),
+            (0xfefe, "fmac fr0, fr15, fr14"),
+            (0xf10d, "fsts fpul, fr1"),
+            (0xf21d, "flds fr2, fpul"),
+            (0xf32d, "float fpul, fr3"),
+            (0xf43d, "ftrc fr4, fpul"),
+            (0xf54d, "fneg fr5"),
+            (0xf65d, "fabs fr6"),
+            (0xf76d, "fsqrt fr7"),
+            (0xf87d, "fsrra fr8"),
+            (0xf98d, "fldi0 fr9"),
+            (0xfa9d, "fldi1 fr10"),
+            (0xf2ad, "fcnvsd fpul, dr2"),
+            (0xf4bd, "fcnvds dr4, fpul"),
+            (0xf6ed, "fipr fv8, fv4"),
+            (0xf8fd, "fsca fpul, dr8"),
+            (0xf5fd, "ftrv xmtrx, fv4"),
+            (0xf3fd, "fschg "),
+            (0xfbfd, "frchg "),
+            (0xf00f, ".word 0xF00F /* unknown instruction */"),
+            (0xf1ad, ".word 0xF1AD /* unknown instruction */"),
+            (0xf3bd, ".word 0xF3BD /* unknown instruction */"),
+            (0xf0cd, ".word 0xF0CD /* unknown instruction */"),
+            (0xf0dd, ".word 0xF0DD /* unknown instruction */"),
+            (0xf7fd, ".word 0xF7FD /* unknown instruction */"),
+            (0x0068, ".word 0x0068 /* unknown instruction */"),
+            (0x4084, ".word 0x4084 /* unknown instruction */"),
+        ];
+
+        for (opcode, expected_str) in ops {
+            let code = opcode.to_le_bytes();
+            let mut parts = Vec::new();
+
+            arch.display_instruction(
+                ResolvedInstructionRef {
+                    ins_ref: InstructionRef { address: 0x1000, size: 2, opcode, branch_dest: None },
+                    code: &code,
+                    ..Default::default()
+                },
+                &DiffObjConfig::default(),
+                &mut |part| {
+                    parts.push(part.into_static());
+                    Ok(())
+                },
+            )
+            .unwrap();
+
+            let joined_str: String = parts.iter().map(<_>::to_string).collect();
+            assert_eq!(joined_str, expected_str.to_string());
+            if !expected_str.starts_with(".word") {
+                assert!(
+                    parts.iter().all(|part| !matches!(part,
+                        InstructionPart::Basic(text) if text.chars().any(char::is_alphanumeric))),
+                    "{expected_str}: a register is not an argument"
+                );
+            }
+        }
+    }
+
+    /// mova shows its longword's offset like mov.l @(disp,PC) does: (PC & !3) + 4 + disp * 4,
+    /// from the instruction's aligned address.
+    #[test]
+    fn test_sh4_mova() {
+        const ADDRESS: u64 = 0x8C010000;
+        let arch = ArchSuperH { endianness: object::Endianness::Little };
+        let ops: [(u16, &str); 4] = [
+            (0xc700, "mova @(0x4, pc), r0"),
+            (0xc701, "mova @(0x8, pc), r0"),
+            (0xc7ff, "mova @(0x400, pc), r0"),
+            (0x0009, "nop "),
+        ];
+        let code: Vec<u8> = ops.iter().flat_map(|(opcode, _)| opcode.to_le_bytes()).collect();
+
+        let instructions = arch
+            .scan_instructions_internal(ADDRESS, &code, 0, &[], &DiffObjConfig::default())
+            .unwrap();
+        assert_eq!(instructions.len(), ops.len());
+        let symbol = Symbol { address: ADDRESS, size: code.len() as u64, ..Default::default() };
+        let section = Section {
+            address: ADDRESS,
+            size: code.len() as u64,
+            data: SectionData(code.clone()),
+            ..Default::default()
+        };
+        for (ins_ref, (_, expected_str)) in instructions.iter().zip(ops) {
+            assert_eq!(ins_ref.branch_dest, None);
+            let offset = (ins_ref.address - ADDRESS) as usize;
+            let mut parts = Vec::new();
+            arch.display_instruction(
+                ResolvedInstructionRef {
+                    ins_ref: *ins_ref,
+                    code: &code[offset..offset + 2],
+                    symbol: &symbol,
+                    section: &section,
+                    ..Default::default()
+                },
+                &DiffObjConfig::default(),
+                &mut |part| {
+                    parts.push(part.into_static());
+                    Ok(())
+                },
+            )
+            .unwrap();
+            let joined_str: String = parts.iter().map(<_>::to_string).collect();
+            assert_eq!(joined_str, expected_str);
+        }
+    }
 }
