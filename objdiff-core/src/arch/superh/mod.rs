@@ -286,7 +286,7 @@ mod test {
             (0x000a, "sts mach, r0"),
             (0x001a, "sts macl, r0"),
             (0x402a, "lds r0, pr"),
-            (0x401b, "tas.b r0"),
+            (0x401b, "tas.b @r0"),
             (0x4003, "stc.l sr, @-r0"),
             (0x4013, "stc.l gbr, @-r0"),
             (0x4023, "stc.l vbr, @-r0"),
@@ -875,6 +875,47 @@ mod test {
                 let joined_str: String = parts.iter().map(<_>::to_string).collect();
                 assert_eq!(joined_str, expected_str, "{endianness:?}");
             }
+        }
+    }
+    /// Every register of an SH-2 instruction is an argument, so that a different one is a diff.
+    #[test]
+    fn test_sh2_registers_are_arguments() {
+        let arch = ArchSuperH { endianness: object::Endianness::Big };
+        let ops: [(u16, &str, &[&str]); 4] = [
+            (0x7401, "add #0x1, r4", &["0x1", "r4"]),
+            (0x1412, "mov.l r1, @(0x8, r4)", &["r1", "0x8", "r4"]),
+            (0x5412, "mov.l @(0x8, r1), r4", &["0x8", "r1", "r4"]),
+            (0x411b, "tas.b @r1", &["r1"]),
+        ];
+
+        for (opcode, expected_str, expected_args) in ops {
+            let code = opcode.to_be_bytes();
+            let mut parts = Vec::new();
+
+            arch.display_instruction(
+                ResolvedInstructionRef {
+                    ins_ref: InstructionRef { address: 0x1000, size: 2, opcode, branch_dest: None },
+                    code: &code,
+                    ..Default::default()
+                },
+                &DiffObjConfig::default(),
+                &mut |part| {
+                    parts.push(part.into_static());
+                    Ok(())
+                },
+            )
+            .unwrap();
+
+            let joined_str: String = parts.iter().map(<_>::to_string).collect();
+            assert_eq!(joined_str, expected_str);
+            let args: Vec<String> = parts
+                .iter()
+                .filter_map(|part| match part {
+                    InstructionPart::Arg(arg) => Some(arg.to_string()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(args, expected_args, "{expected_str}");
         }
     }
 }
