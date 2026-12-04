@@ -7,6 +7,20 @@ static REG_NAMES: [&str; 16] = [
     "r15",
 ];
 
+static FR_NAMES: [&str; 16] = [
+    "fr0", "fr1", "fr2", "fr3", "fr4", "fr5", "fr6", "fr7", "fr8", "fr9", "fr10", "fr11", "fr12",
+    "fr13", "fr14", "fr15",
+];
+
+/// Double-precision registers, by the top three bits of a four-bit register field.
+static DR_NAMES: [&str; 8] = ["dr0", "dr2", "dr4", "dr6", "dr8", "dr10", "dr12", "dr14"];
+
+/// Vector registers, by a two-bit register field.
+static FV_NAMES: [&str; 4] = ["fv0", "fv4", "fv8", "fv12"];
+
+static BANK_REG_NAMES: [&str; 8] =
+    ["r0_bank", "r1_bank", "r2_bank", "r3_bank", "r4_bank", "r5_bank", "r6_bank", "r7_bank"];
+
 enum Ops {
     // match_ni_f
     AddImmRn,
@@ -167,6 +181,141 @@ enum Ops {
     Rts,
     Sett,
     Sleep,
+
+    // MOVA, an SH-1 instruction
+    MovaAtDispPcR0,
+
+    // SH-3 and SH-4 additions
+    Ldtlb,
+    Clrs,
+    Sets,
+    PrefAtRn,
+    OcbiAtRn,
+    OcbpAtRn,
+    OcbwbAtRn,
+    MovcaLR0AtRn,
+    ShadRmRn,
+    ShldRmRn,
+    LdcRmSsr,
+    LdcRmSpc,
+    LdcRmSgr,
+    LdcRmDbr,
+    LdcRmRnBank,
+    LdcLAtRmIncSsr,
+    LdcLAtRmIncSpc,
+    LdcLAtRmIncSgr,
+    LdcLAtRmIncDbr,
+    LdcLAtRmIncRnBank,
+    StcSsrRn,
+    StcSpcRn,
+    StcSgrRn,
+    StcDbrRn,
+    StcRmBankRn,
+    StcLSsrAtDecrementRn,
+    StcLSpcAtDecrementRn,
+    StcLSgrAtDecrementRn,
+    StcLDbrAtDecrementRn,
+    StcLRmBankAtDecrementRn,
+    LdsRmFpscr,
+    LdsRmFpul,
+    LdsLAtRmIncFpscr,
+    LdsLAtRmIncFpul,
+    StsFpscrRn,
+    StsFpulRn,
+    StsLFpscrAtDecrementRn,
+    StsLFpulAtDecrementRn,
+
+    // SH-4 floating-point unit
+    FaddFrmFrn,
+    FsubFrmFrn,
+    FmulFrmFrn,
+    FdivFrmFrn,
+    FcmpEqFrmFrn,
+    FcmpGtFrmFrn,
+    FmacFr0FrmFrn,
+    FmovFrmFrn,
+    FmovAtRmFrn,
+    FmovAtRmIncFrn,
+    FmovAtR0RmFrn,
+    FmovFrmAtRn,
+    FmovFrmAtDecrementRn,
+    FmovFrmAtR0Rn,
+    FstsFpulFrn,
+    FldsFrmFpul,
+    FloatFpulFrn,
+    FtrcFrmFpul,
+    FnegFrn,
+    FabsFrn,
+    FsqrtFrn,
+    FsrraFrn,
+    Fldi0Frn,
+    Fldi1Frn,
+    FcnvsdFpulDrn,
+    FcnvdsDrmFpul,
+    FiprFvmFvn,
+    FscaFpulDrn,
+    FtrvXmtrxFvn,
+    Fschg,
+    Frchg,
+}
+
+/// The displacement shown for mov.l @(disp,PC),Rn and mova @(disp,PC),R0, whose longword is at
+/// (PC & !3) + 4 + disp * 4.
+fn pc_relative_longword_offset(v_addr: u32, op: u16) -> u32 {
+    let offset = (op as u32 & 0xff) * 4 + 4;
+    if (offset + v_addr) & 3 == 2 { offset - 2 } else { offset }
+}
+
+/// An operand of an instruction decoded by `push_instruction`.
+enum Operand {
+    /// A register: `rn`, `frn`, `fpul`, ...
+    Reg(&'static str),
+    /// `@rn`
+    AtReg(&'static str),
+    /// `@rn+`
+    AtRegInc(&'static str),
+    /// `@-rn`
+    AtDecReg(&'static str),
+    /// `@(r0, rn)`
+    AtR0Reg(&'static str),
+}
+
+/// Pushes an instruction whose operands are registers, every one an argument for diffing.
+fn push_instruction(
+    parts: &mut Vec<InstructionPart>,
+    mnemonic: &'static str,
+    op: Ops,
+    operands: &[Operand],
+) {
+    parts.push(InstructionPart::opcode(mnemonic, op as u16));
+    for (index, operand) in operands.iter().enumerate() {
+        if index > 0 {
+            parts.push(InstructionPart::separator());
+        }
+        match *operand {
+            Operand::Reg(reg) => parts.push(InstructionPart::opaque(reg)),
+            Operand::AtReg(reg) => {
+                parts.push(InstructionPart::basic("@"));
+                parts.push(InstructionPart::opaque(reg));
+            }
+            Operand::AtRegInc(reg) => {
+                parts.push(InstructionPart::basic("@"));
+                parts.push(InstructionPart::opaque(reg));
+                parts.push(InstructionPart::basic("+"));
+            }
+            Operand::AtDecReg(reg) => {
+                parts.push(InstructionPart::basic("@-"));
+                parts.push(InstructionPart::opaque(reg));
+            }
+            Operand::AtR0Reg(reg) => {
+                parts.push(InstructionPart::basic("@("));
+                parts.push(InstructionPart::opaque("r0"));
+                parts.push(InstructionPart::separator());
+                parts.push(InstructionPart::opaque(reg));
+                parts.push(InstructionPart::basic(")"));
+            }
+        }
+    }
 }
 fn match_ni_f(
     _v_addr: u32,
@@ -184,7 +333,7 @@ fn match_ni_f(
             parts.push(InstructionPart::basic("#"));
             parts.push(InstructionPart::unsigned(op & 0xff));
             parts.push(InstructionPart::separator());
-            parts.push(InstructionPart::basic(reg));
+            parts.push(InstructionPart::opaque(reg));
         }
         0xe000 => {
             // MOV #imm,Rn
@@ -329,12 +478,7 @@ fn match_nd8_f(
             parts.push(InstructionPart::opaque(format!("r{}", (op >> 8) & 0xf)));
         }
         0xd000 => {
-            let mut target_a = (op as u32 & 0xff) * 4 + 4;
-            let test = (op as u32 & 0xff) * 4 + 4 + v_addr;
-
-            if (test & 3) == 2 {
-                target_a -= 2;
-            }
+            let target_a = pc_relative_longword_offset(v_addr, op);
             parts.push(InstructionPart::opcode("mov.l", Ops::MovLAtDispPcRn as u16));
             parts.push(InstructionPart::basic("@("));
             if resolved.relocation.is_some() {
@@ -557,6 +701,21 @@ fn match_d_f(
                 parts.push(InstructionPart::unsigned(addr));
             }
         }
+        0xc700 => {
+            // MOVA @(disp,PC),R0
+            parts.push(InstructionPart::opcode("mova", Ops::MovaAtDispPcR0 as u16));
+            parts.push(InstructionPart::basic("@("));
+            if resolved.relocation.is_some() {
+                parts.push(InstructionPart::reloc());
+            } else {
+                parts.push(InstructionPart::unsigned(pc_relative_longword_offset(v_addr, op)));
+            }
+            parts.push(InstructionPart::separator());
+            parts.push(InstructionPart::opaque("pc"));
+            parts.push(InstructionPart::basic(")"));
+            parts.push(InstructionPart::separator());
+            parts.push(InstructionPart::opaque("r0"));
+        }
         _ => match_d12_f(v_addr, op, mode, parts, resolved, branch_dest),
     }
 }
@@ -574,12 +733,12 @@ fn match_nmd_f(
     match op & 0xf000 {
         0x1000 => {
             parts.push(InstructionPart::opcode("mov.l", Ops::MovLRmAtDispRn as u16));
-            parts.push(InstructionPart::basic(reg_m));
+            parts.push(InstructionPart::opaque(reg_m));
             parts.push(InstructionPart::separator());
             parts.push(InstructionPart::basic("@("));
             parts.push(InstructionPart::unsigned((op & 0xf) * 4));
             parts.push(InstructionPart::separator());
-            parts.push(InstructionPart::basic(reg_n));
+            parts.push(InstructionPart::opaque(reg_n));
             parts.push(InstructionPart::basic(")"));
         }
         0x5000 => {
@@ -587,10 +746,10 @@ fn match_nmd_f(
             parts.push(InstructionPart::basic("@("));
             parts.push(InstructionPart::unsigned((op & 0xf) * 4));
             parts.push(InstructionPart::separator());
-            parts.push(InstructionPart::basic(reg_m));
+            parts.push(InstructionPart::opaque(reg_m));
             parts.push(InstructionPart::basic(")"));
             parts.push(InstructionPart::separator());
-            parts.push(InstructionPart::basic(reg_n));
+            parts.push(InstructionPart::opaque(reg_n));
         }
         _ => match_d_f(v_addr, op, mode, parts, resolved, branch_dest),
     }
@@ -672,8 +831,11 @@ fn match_f00f(
     resolved: &ResolvedInstructionRef,
     branch_dest: &mut Option<u64>,
 ) {
+    use Operand::{AtDecReg, AtR0Reg, AtReg, AtRegInc, Reg};
     let reg_m = REG_NAMES[((op >> 4) & 0xf) as usize];
     let reg_n = REG_NAMES[((op >> 8) & 0xf) as usize];
+    let fr_m = FR_NAMES[((op >> 4) & 0xf) as usize];
+    let fr_n = FR_NAMES[((op >> 8) & 0xf) as usize];
 
     match op & 0xf00f {
         0x300c => {
@@ -1047,6 +1209,30 @@ fn match_f00f(
             parts.push(InstructionPart::separator());
             parts.push(InstructionPart::opaque(reg_n));
         }
+        0x400c => push_instruction(parts, "shad", Ops::ShadRmRn, &[Reg(reg_m), Reg(reg_n)]),
+        0x400d => push_instruction(parts, "shld", Ops::ShldRmRn, &[Reg(reg_m), Reg(reg_n)]),
+        0xf000 => push_instruction(parts, "fadd", Ops::FaddFrmFrn, &[Reg(fr_m), Reg(fr_n)]),
+        0xf001 => push_instruction(parts, "fsub", Ops::FsubFrmFrn, &[Reg(fr_m), Reg(fr_n)]),
+        0xf002 => push_instruction(parts, "fmul", Ops::FmulFrmFrn, &[Reg(fr_m), Reg(fr_n)]),
+        0xf003 => push_instruction(parts, "fdiv", Ops::FdivFrmFrn, &[Reg(fr_m), Reg(fr_n)]),
+        0xf004 => push_instruction(parts, "fcmp/eq", Ops::FcmpEqFrmFrn, &[Reg(fr_m), Reg(fr_n)]),
+        0xf005 => push_instruction(parts, "fcmp/gt", Ops::FcmpGtFrmFrn, &[Reg(fr_m), Reg(fr_n)]),
+        // The fmov forms move a pair of registers when FPSCR.SZ is set: shown as when it is clear.
+        0xf006 => push_instruction(parts, "fmov", Ops::FmovAtR0RmFrn, &[AtR0Reg(reg_m), Reg(fr_n)]),
+        0xf007 => push_instruction(parts, "fmov", Ops::FmovFrmAtR0Rn, &[Reg(fr_m), AtR0Reg(reg_n)]),
+        0xf008 => push_instruction(parts, "fmov", Ops::FmovAtRmFrn, &[AtReg(reg_m), Reg(fr_n)]),
+        0xf009 => {
+            push_instruction(parts, "fmov", Ops::FmovAtRmIncFrn, &[AtRegInc(reg_m), Reg(fr_n)])
+        }
+        0xf00a => push_instruction(parts, "fmov", Ops::FmovFrmAtRn, &[Reg(fr_m), AtReg(reg_n)]),
+        0xf00b => push_instruction(parts, "fmov", Ops::FmovFrmAtDecrementRn, &[
+            Reg(fr_m),
+            AtDecReg(reg_n),
+        ]),
+        0xf00c => push_instruction(parts, "fmov", Ops::FmovFrmFrn, &[Reg(fr_m), Reg(fr_n)]),
+        0xf00e => {
+            push_instruction(parts, "fmac", Ops::FmacFr0FrmFrn, &[Reg("fr0"), Reg(fr_m), Reg(fr_n)])
+        }
         _ => match_ff00(v_addr, op, mode, parts, resolved, branch_dest),
     }
 }
@@ -1059,7 +1245,9 @@ fn match_f0ff(
     resolved: &ResolvedInstructionRef,
     branch_dest: &mut Option<u64>,
 ) {
+    use Operand::{AtDecReg, AtReg, AtRegInc, Reg};
     let reg = REG_NAMES[((op >> 8) & 0xf) as usize];
+    let fr = FR_NAMES[((op >> 8) & 0xf) as usize];
     match op & 0xf0ff {
         0x4015 => {
             // CMP/PL Rn
@@ -1194,8 +1382,9 @@ fn match_f0ff(
             parts.push(InstructionPart::opaque(reg));
         }
         0x401b => {
-            // TAS.B
+            // TAS.B @Rn
             parts.push(InstructionPart::opcode("tas.b", Ops::TasB as u16));
+            parts.push(InstructionPart::basic("@"));
             parts.push(InstructionPart::opaque(reg));
         }
         0x4003 => {
@@ -1342,9 +1531,139 @@ fn match_f0ff(
             parts.push(InstructionPart::opcode("bsrf", Ops::BsrfRn as u16));
             parts.push(InstructionPart::opaque(reg));
         }
+        // SH-4 cache instructions
+        0x0083 => push_instruction(parts, "pref", Ops::PrefAtRn, &[AtReg(reg)]),
+        0x0093 => push_instruction(parts, "ocbi", Ops::OcbiAtRn, &[AtReg(reg)]),
+        0x00a3 => push_instruction(parts, "ocbp", Ops::OcbpAtRn, &[AtReg(reg)]),
+        0x00b3 => push_instruction(parts, "ocbwb", Ops::OcbwbAtRn, &[AtReg(reg)]),
+        0x00c3 => push_instruction(parts, "movca.l", Ops::MovcaLR0AtRn, &[Reg("r0"), AtReg(reg)]),
+        // SH-3 and SH-4 control registers
+        0x0032 => push_instruction(parts, "stc", Ops::StcSsrRn, &[Reg("ssr"), Reg(reg)]),
+        0x0042 => push_instruction(parts, "stc", Ops::StcSpcRn, &[Reg("spc"), Reg(reg)]),
+        0x003a => push_instruction(parts, "stc", Ops::StcSgrRn, &[Reg("sgr"), Reg(reg)]),
+        0x00fa => push_instruction(parts, "stc", Ops::StcDbrRn, &[Reg("dbr"), Reg(reg)]),
+        0x4033 => push_instruction(parts, "stc.l", Ops::StcLSsrAtDecrementRn, &[
+            Reg("ssr"),
+            AtDecReg(reg),
+        ]),
+        0x4043 => push_instruction(parts, "stc.l", Ops::StcLSpcAtDecrementRn, &[
+            Reg("spc"),
+            AtDecReg(reg),
+        ]),
+        0x4032 => push_instruction(parts, "stc.l", Ops::StcLSgrAtDecrementRn, &[
+            Reg("sgr"),
+            AtDecReg(reg),
+        ]),
+        0x40f2 => push_instruction(parts, "stc.l", Ops::StcLDbrAtDecrementRn, &[
+            Reg("dbr"),
+            AtDecReg(reg),
+        ]),
+        0x403e => push_instruction(parts, "ldc", Ops::LdcRmSsr, &[Reg(reg), Reg("ssr")]),
+        0x404e => push_instruction(parts, "ldc", Ops::LdcRmSpc, &[Reg(reg), Reg("spc")]),
+        0x403a => push_instruction(parts, "ldc", Ops::LdcRmSgr, &[Reg(reg), Reg("sgr")]),
+        0x40fa => push_instruction(parts, "ldc", Ops::LdcRmDbr, &[Reg(reg), Reg("dbr")]),
+        0x4037 => {
+            push_instruction(parts, "ldc.l", Ops::LdcLAtRmIncSsr, &[AtRegInc(reg), Reg("ssr")])
+        }
+        0x4047 => {
+            push_instruction(parts, "ldc.l", Ops::LdcLAtRmIncSpc, &[AtRegInc(reg), Reg("spc")])
+        }
+        0x4036 => {
+            push_instruction(parts, "ldc.l", Ops::LdcLAtRmIncSgr, &[AtRegInc(reg), Reg("sgr")])
+        }
+        0x40f6 => {
+            push_instruction(parts, "ldc.l", Ops::LdcLAtRmIncDbr, &[AtRegInc(reg), Reg("dbr")])
+        }
+        // SH-4 floating-point system registers
+        0x406a => push_instruction(parts, "lds", Ops::LdsRmFpscr, &[Reg(reg), Reg("fpscr")]),
+        0x405a => push_instruction(parts, "lds", Ops::LdsRmFpul, &[Reg(reg), Reg("fpul")]),
+        0x4066 => {
+            push_instruction(parts, "lds.l", Ops::LdsLAtRmIncFpscr, &[AtRegInc(reg), Reg("fpscr")])
+        }
+        0x4056 => {
+            push_instruction(parts, "lds.l", Ops::LdsLAtRmIncFpul, &[AtRegInc(reg), Reg("fpul")])
+        }
+        0x006a => push_instruction(parts, "sts", Ops::StsFpscrRn, &[Reg("fpscr"), Reg(reg)]),
+        0x005a => push_instruction(parts, "sts", Ops::StsFpulRn, &[Reg("fpul"), Reg(reg)]),
+        0x4062 => push_instruction(parts, "sts.l", Ops::StsLFpscrAtDecrementRn, &[
+            Reg("fpscr"),
+            AtDecReg(reg),
+        ]),
+        0x4052 => push_instruction(parts, "sts.l", Ops::StsLFpulAtDecrementRn, &[
+            Reg("fpul"),
+            AtDecReg(reg),
+        ]),
+        // SH-4 floating-point instructions with one register
+        0xf00d => push_instruction(parts, "fsts", Ops::FstsFpulFrn, &[Reg("fpul"), Reg(fr)]),
+        0xf01d => push_instruction(parts, "flds", Ops::FldsFrmFpul, &[Reg(fr), Reg("fpul")]),
+        0xf02d => push_instruction(parts, "float", Ops::FloatFpulFrn, &[Reg("fpul"), Reg(fr)]),
+        0xf03d => push_instruction(parts, "ftrc", Ops::FtrcFrmFpul, &[Reg(fr), Reg("fpul")]),
+        0xf04d => push_instruction(parts, "fneg", Ops::FnegFrn, &[Reg(fr)]),
+        0xf05d => push_instruction(parts, "fabs", Ops::FabsFrn, &[Reg(fr)]),
+        0xf06d => push_instruction(parts, "fsqrt", Ops::FsqrtFrn, &[Reg(fr)]),
+        0xf07d => push_instruction(parts, "fsrra", Ops::FsrraFrn, &[Reg(fr)]),
+        0xf08d => push_instruction(parts, "fldi0", Ops::Fldi0Frn, &[Reg(fr)]),
+        0xf09d => push_instruction(parts, "fldi1", Ops::Fldi1Frn, &[Reg(fr)]),
+        0xf0ed => {
+            // FIPR FVm,FVn: 1111nnmm11101101
+            let fv_m = FV_NAMES[((op >> 8) & 0x3) as usize];
+            let fv_n = FV_NAMES[((op >> 10) & 0x3) as usize];
+            push_instruction(parts, "fipr", Ops::FiprFvmFvn, &[Reg(fv_m), Reg(fv_n)])
+        }
         _ => {
             match_f00f(v_addr, op, mode, parts, resolved, branch_dest);
         }
+    }
+}
+
+/// SH-3 and SH-4 instructions with a banked register, 0nnn in bits 4-7.
+fn match_f08f(
+    v_addr: u32,
+    op: u16,
+    mode: bool,
+    parts: &mut Vec<InstructionPart>,
+    resolved: &ResolvedInstructionRef,
+    branch_dest: &mut Option<u64>,
+) {
+    use Operand::{AtDecReg, AtRegInc, Reg};
+    let reg = REG_NAMES[((op >> 8) & 0xf) as usize];
+    let bank = BANK_REG_NAMES[((op >> 4) & 0x7) as usize];
+    match op & 0xf08f {
+        0x0082 => push_instruction(parts, "stc", Ops::StcRmBankRn, &[Reg(bank), Reg(reg)]),
+        0x4083 => push_instruction(parts, "stc.l", Ops::StcLRmBankAtDecrementRn, &[
+            Reg(bank),
+            AtDecReg(reg),
+        ]),
+        0x408e => push_instruction(parts, "ldc", Ops::LdcRmRnBank, &[Reg(reg), Reg(bank)]),
+        0x4087 => {
+            push_instruction(parts, "ldc.l", Ops::LdcLAtRmIncRnBank, &[AtRegInc(reg), Reg(bank)])
+        }
+        _ => match_f1ff(v_addr, op, mode, parts, resolved, branch_dest),
+    }
+}
+
+/// SH-4 floating-point instructions with a double-precision or vector register field.
+fn match_f1ff(
+    v_addr: u32,
+    op: u16,
+    mode: bool,
+    parts: &mut Vec<InstructionPart>,
+    resolved: &ResolvedInstructionRef,
+    branch_dest: &mut Option<u64>,
+) {
+    use Operand::Reg;
+    // nnn0 in bits 8-11
+    let dr = DR_NAMES[((op >> 9) & 0x7) as usize];
+    match op & 0xf1ff {
+        0xf0ad => push_instruction(parts, "fcnvsd", Ops::FcnvsdFpulDrn, &[Reg("fpul"), Reg(dr)]),
+        0xf0bd => push_instruction(parts, "fcnvds", Ops::FcnvdsDrmFpul, &[Reg(dr), Reg("fpul")]),
+        0xf0fd => push_instruction(parts, "fsca", Ops::FscaFpulDrn, &[Reg("fpul"), Reg(dr)]),
+        _ if op & 0xf3ff == 0xf1fd => {
+            // FTRV XMTRX,FVn: 1111nn0111111101
+            let fv = FV_NAMES[((op >> 10) & 0x3) as usize];
+            push_instruction(parts, "ftrv", Ops::FtrvXmtrxFvn, &[Reg("xmtrx"), Reg(fv)])
+        }
+        _ => match_f0ff(v_addr, op, mode, parts, resolved, branch_dest),
     }
 }
 
@@ -1365,8 +1684,13 @@ pub fn sh2_disasm(
         0x000b => parts.push(InstructionPart::opcode("rts", Ops::Rts as u16)),
         0x0018 => parts.push(InstructionPart::opcode("sett", Ops::Sett as u16)),
         0x001b => parts.push(InstructionPart::opcode("sleep", Ops::Sleep as u16)),
+        0x0038 => parts.push(InstructionPart::opcode("ldtlb", Ops::Ldtlb as u16)),
+        0x0048 => parts.push(InstructionPart::opcode("clrs", Ops::Clrs as u16)),
+        0x0058 => parts.push(InstructionPart::opcode("sets", Ops::Sets as u16)),
+        0xf3fd => parts.push(InstructionPart::opcode("fschg", Ops::Fschg as u16)),
+        0xfbfd => parts.push(InstructionPart::opcode("frchg", Ops::Frchg as u16)),
         _ => {
-            match_f0ff(v_addr, op, mode, parts, resolved, branch_dest);
+            match_f08f(v_addr, op, mode, parts, resolved, branch_dest);
         }
     }
 }
