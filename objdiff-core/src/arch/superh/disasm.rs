@@ -184,7 +184,7 @@ fn match_ni_f(
             parts.push(InstructionPart::basic("#"));
             parts.push(InstructionPart::unsigned(op & 0xff));
             parts.push(InstructionPart::separator());
-            parts.push(InstructionPart::basic(reg));
+            parts.push(InstructionPart::opaque(reg));
         }
         0xe000 => {
             // MOV #imm,Rn
@@ -574,12 +574,12 @@ fn match_nmd_f(
     match op & 0xf000 {
         0x1000 => {
             parts.push(InstructionPart::opcode("mov.l", Ops::MovLRmAtDispRn as u16));
-            parts.push(InstructionPart::basic(reg_m));
+            parts.push(InstructionPart::opaque(reg_m));
             parts.push(InstructionPart::separator());
             parts.push(InstructionPart::basic("@("));
             parts.push(InstructionPart::unsigned((op & 0xf) * 4));
             parts.push(InstructionPart::separator());
-            parts.push(InstructionPart::basic(reg_n));
+            parts.push(InstructionPart::opaque(reg_n));
             parts.push(InstructionPart::basic(")"));
         }
         0x5000 => {
@@ -587,10 +587,10 @@ fn match_nmd_f(
             parts.push(InstructionPart::basic("@("));
             parts.push(InstructionPart::unsigned((op & 0xf) * 4));
             parts.push(InstructionPart::separator());
-            parts.push(InstructionPart::basic(reg_m));
+            parts.push(InstructionPart::opaque(reg_m));
             parts.push(InstructionPart::basic(")"));
             parts.push(InstructionPart::separator());
-            parts.push(InstructionPart::basic(reg_n));
+            parts.push(InstructionPart::opaque(reg_n));
         }
         _ => match_d_f(v_addr, op, mode, parts, resolved, branch_dest),
     }
@@ -1194,8 +1194,9 @@ fn match_f0ff(
             parts.push(InstructionPart::opaque(reg));
         }
         0x401b => {
-            // TAS.B
+            // TAS.B @Rn
             parts.push(InstructionPart::opcode("tas.b", Ops::TasB as u16));
+            parts.push(InstructionPart::basic("@"));
             parts.push(InstructionPart::opaque(reg));
         }
         0x4003 => {
